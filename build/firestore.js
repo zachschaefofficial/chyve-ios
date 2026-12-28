@@ -1,6 +1,14 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/12.2.1/firebase-app.js";
 import { getFirestore, doc, setDoc, getDoc, deleteDoc, collection, getDocs, query, where, increment, updateDoc, runTransaction, onSnapshot } from "https://www.gstatic.com/firebasejs/12.2.1/firebase-firestore.js";
 import { getAuth, createUserWithEmailAndPassword, sendSignInLinkToEmail, GoogleAuthProvider, signInWithPopup, signOut } from "https://www.gstatic.com/firebasejs/12.2.1/firebase-auth.js";
+import {
+  GoogleAuthProvider,
+  signInWithCredential
+} from 'firebase/auth';
+
+import {
+  FirebaseAuthentication
+} from '@capacitor-firebase/authentication';
 // TODO: Replace the following with your app's Firebase project configuration
 // See: https://support.google.com/firebase/answer/7015592
 const firebaseConfig = {
@@ -572,7 +580,49 @@ async function sendVerificationEmail(email){
   const result = await apiSendLoginCode(cleanEmail);
   return { email: cleanEmail, token: result.token };
 }
+async function SignInWithGoogleNative() {
+  try {
+    console.log('Starting native Google sign-in...');
+
+    const nativeResult =
+      await FirebaseAuthentication.signInWithGoogle();
+
+    const idToken = nativeResult.credential?.idToken;
+    const accessToken = nativeResult.credential?.accessToken;
+
+    if (!idToken) {
+      throw new Error('Google did not return an ID token.');
+    }
+
+    // Convert Google's native credential into a Firebase credential.
+    const credential = GoogleAuthProvider.credential(
+      idToken,
+      accessToken
+    );
+
+    // Sign into the JavaScript Firebase Authentication instance.
+    const result = await signInWithCredential(auth, credential);
+
+    const user = result.user;
+    const token = accessToken;
+
+    console.log('Native Google sign-in completed successfully.');
+
+    return { user, token, credential, result };
+
+  } catch (error) {
+    console.error(
+      'Error during native sign-in:',
+      error?.message || error
+    );
+
+    throw error;
+  }
+}
 async function SignInWithGoogle(){
+  if (Capacitor.isNativePlatform()) {
+    return await signInWithGoogleNative();
+  }
   try {
     console.log('Starting Google sign-in popup...');
     const result = await signInWithPopup(auth, provider);
