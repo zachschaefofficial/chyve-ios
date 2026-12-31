@@ -1,10 +1,22 @@
 {
-  "appId": "app.chyve.mobile",
+  "appId": "app.chyve.com",
   "appName": "chyve",
   "webDir": "build",
-  "plugins": {
+   "plugins": {
     "FirebaseAuthentication": {
-      "providers": ["google.com"]
+      "providers": [
+        "google.com"
+      ]
+    }
+  },
+  "experimental": {
+    "ios": {
+      "spm": {
+        "swiftToolsVersion": "6.1",
+        "packageTraits": {
+          "@capacitor-firebase/authentication": ["Google"]
+        }
+      }
     }
   }
 }

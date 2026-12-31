@@ -111,6 +111,8 @@ let selectedScheduleDays = new Set();
 let scheduleDragStart = -1;
 let scheduleDragActive = false;
 let scheduleDragListenerBound = false;
+let scheduleDragBase = null;
+let scheduleDragMoved = false;
 let scheduleBrowseMode = false;
 let schedulePickerRecipeId = null;
 let schedulePickerDays = new Set();
@@ -1059,6 +1061,8 @@ function routeForSnapshot(snap){
   if(snap.screen === 'signup') return '/signup';
   if(snap.screen !== 'app') return '/';
   const view = ROUTE_VIEWS.has(snap.appView) ? snap.appView : 'home';
+  const nested = {schedule:'/browse/schedule', upload:'/browse/upload', challenges:'/leaderboard/challenges', groups:'/leaderboard/groups'};
+  if(nested[view]) return nested[view];
   if(view === 'profile') return '/profile' + (snap.viewingUser ? '/' + encodeURIComponent(snap.viewingUser) : '');
   return '/' + view;
 }
@@ -1069,8 +1073,10 @@ function snapshotFromLocation(){
   const route = (parts[0] || '').toLowerCase();
   if(!route) return { chyve:1, screen:'landing', appView:'home' };
   if(route === 'login' || route === 'signup') return { chyve:1, screen:route, appView:'home' };
-  if(ROUTE_VIEWS.has(route)) return {
-    chyve:1, screen:'app', appView:route,
+  const nested = {browse:{schedule:'schedule',upload:'upload'}, leaderboard:{challenges:'challenges',groups:'groups'}};
+  const view = (nested[route] && nested[route][(parts[1] || '').toLowerCase()]) || route;
+  if(ROUTE_VIEWS.has(view)) return {
+    chyve:1, screen:'app', appView:view,
     viewingUser: route === 'profile' && parts[1] ? parts[1] : null
   };
   if(route === 'learn') return { chyve:1, screen:'app', appView:'home' };
@@ -1095,6 +1101,8 @@ function syncHistory(){
   }catch(e){}
 }
 function applyNavSnapshot(st){
+  scheduleBrowseMode = false;
+  selectedScheduleDays.clear();
   screen = st.screen || 'landing';
   appView = st.appView === 'learn' ? 'home' : (st.appView === 'recipe' ? 'path' : (st.appView || 'home'));
   activeDishId = st.activeDishId || null;
@@ -1134,7 +1142,7 @@ window.addEventListener('popstate', function(e){
   }
   if(screen === 'app'){
     if(activeDishId) loadCompletions(activeDishId);
-    else if(appView === 'browse' && !communityDishes.length) loadApprovedRecipes();
+    else if((appView === 'browse' || appView === 'schedule') && !communityDishes.length) loadApprovedRecipes();
     else if((appView === 'leaderboard' || appView === 'groups') && !leaderboardRows) loadLeaderboard();
     else if(appView === 'admin'){ adminLoad(); if(adminUserId) adminLoadCompletions(adminUserId); }
   }
@@ -1227,7 +1235,7 @@ function dishNodeHTML(dish, opts){
   const PHOTO_ASPECT = 3/2; // width:height — thumbnails match photo aspect ratio
   const height = Math.round(size / PHOTO_ASPECT);
   const stateClass = opts.locked ? 'locked' : (opts.done ? 'done' : (opts.current ? 'current' : ''));
-  const clickAttr = opts.clickable ? ` onclick="openDish('${jsStr(String(dish.id))}')"` : '';
+  const clickAttr = opts.clickable ? ` onclick="${opts.schedule?'openScheduleRecipePicker':'openDish'}('${jsStr(String(dish.id))}')"` : '';
   return `<div class="dish-node" style="width:${size}px;">
     <button ${opts.locked?'disabled':''}${clickAttr} class="dish-circle-btn ${stateClass}" style="width:${size}px;height:${height}px;">
       ${dishNodePhoto(dish, height)}
@@ -1891,12 +1899,12 @@ async function enterWithGoogleUser(gUser){
 
 async function handleGoogleSignIn(){
   if(window.__authBusy) return;
-  if(typeof window.SignInWithGoogle !== 'function'){
-    console.error('Google auth is not ready yet.');
-    window.__authError = 'Google sign-in is still loading. Please try again in a moment.';
-    render();
-    return;
-  }
+  //if(typeof window.SignInWithGoogle !== 'function'){
+    //console.error('Google auth is not ready yet.');
+    //window.__authError = 'Google sign-in is still loading. Please try again in a moment.';
+    //render();
+    //return;
+  //}
 
   window.__authBusy = true;
   window.__authError = '';
@@ -1993,6 +2001,39 @@ async function loginFromCloud(identifier, password){
 /* =========================================================
    PAGE: COOKING APP
    ========================================================= */
+const PRIMARY_TABS = [
+  {id:'home', label:'Home', icon:'<path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/>'},
+  {id:'browse', label:'Browse', icon:'<circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/>'},
+  {id:'path', label:'Path', icon:'<circle cx="6" cy="18" r="2"/><circle cx="18" cy="6" r="2"/><path d="M8 18h5a4 4 0 0 0 0-8h-2a2 2 0 0 1 0-4h5"/>'},
+  {id:'leaderboard', label:'Leaderboard', icon:'<path d="M8 4h8v6a4 4 0 0 1-8 0zM8 6H4v2a4 4 0 0 0 4 4m8-6h4v2a4 4 0 0 1-4 4M12 14v5m-5 2h10m-8-2h6"/>'},
+  {id:'shop', label:'Shop', icon:'<path d="M4 9h16l-1.5-5h-13zM5 9v11h14V9M9 20v-7h6v7"/>'}
+];
+function primaryTabForView(view){
+  if(['browse','schedule','upload'].includes(view)) return 'browse';
+  if(['leaderboard','challenges','groups'].includes(view)) return 'leaderboard';
+  if(view === 'profile') return profileOrigin === 'profile' ? 'home' : primaryTabForView(profileOrigin || 'home');
+  if(view === 'admin') return 'home';
+  return PRIMARY_TABS.some(tab => tab.id === view) ? view : 'home';
+}
+function selectPrimaryTab(view){
+  scheduleBrowseMode = false;
+  selectedScheduleDays.clear();
+  if(appView===view&&!activeDishId)window.scrollTo(0,0);
+  switchAppView(view);
+}
+function renderPrimaryNavigation(){
+  const active = primaryTabForView(appView);
+  return `<nav class="primary-nav" aria-label="Main navigation"><div class="primary-nav-inner">${PRIMARY_TABS.map(tab =>
+    `<button type="button" class="primary-tab${active===tab.id?' active':''}" ${active===tab.id?'aria-current="page"':''} onclick="selectPrimaryTab('${tab.id}')"><span class="primary-tab-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${tab.icon}</svg></span><span>${tab.label}</span></button>`
+  ).join('')}</div></nav>`;
+}
+function renderBrowseNavigation(){
+  if(activeDishId || scheduleBrowseMode || !['browse','schedule'].includes(appView)) return '';
+  return `<nav class="browse-subnav" aria-label="Browse sections">
+    <button type="button" class="${appView==='browse'?'active':''}" ${appView==='browse'?'aria-current="page"':''} onclick="selectPrimaryTab('browse')">Recipes</button>
+    <button type="button" class="${appView==='schedule'?'active':''}" ${appView==='schedule'?'aria-current="page"':''} onclick="switchAppView('schedule')">Schedule</button>
+  </nav>`;
+}
 function renderApp(){
   const s = users[currentUser];
   ensureProgressState(s);
@@ -2008,25 +2049,10 @@ function renderApp(){
  
   return `
   <div class="app-shell">
-    <aside class="app-sidebar">
-      <div class="sidebar-brand" onclick="switchAppView('home')"><span class="sidebar-brand-mark">✳</span><b>chyve</b></div>
-      <div class="sidebar-caption">YOUR KITCHEN</div>
-      <nav class="sidebar-nav" aria-label="Main navigation">
-        <button type="button" class="side-link ${appView==='home'?'active':''}" onclick="switchAppView('home')"><span>⌂</span><b>Home</b></button>
-        <button type="button" class="side-link ${appView==='browse'||appView==='upload'?'active':''}" onclick="switchAppView('browse')"><span>⌕</span><b>Browse</b></button>
-        <button type="button" class="side-link ${appView==='path'?'active':''}" onclick="switchAppView('path')"><span>⌁</span><b>Path</b></button>
-        <button type="button" class="side-link ${appView==='schedule'?'active':''}" onclick="switchAppView('schedule')"><span>▦</span><b>Schedule</b></button>
-        <button type="button" class="side-link ${appView==='shop'?'active':''}" onclick="switchAppView('shop')"><span>✦</span><b>Shop</b><small>🪙 ${s.coins}</small></button>
-        <button type="button" class="side-link ${appView==='challenges'?'active':''}" onclick="switchAppView('challenges')"><span>♧</span><b>Challenges</b></button>
-        <button type="button" class="side-link ${appView==='leaderboard'||appView==='groups'?'active':''}" onclick="switchAppView('leaderboard')"><span>♙</span><b>Leaderboard</b></button>
-        ${currentUserIsAdmin() ? `<button type="button" class="side-link ${appView==='admin'?'active':''}" onclick="switchAppView('admin')"><span>⚙</span><b>Admin</b></button>` : ''}
-      </nav>
-      <div class="sidebar-bottom"><button type="button" class="sidebar-user" onclick="openProfile('${jsStr(currentUser)}')"><span class="sidebar-user-avatar">${s.photo?`<img src="${s.photo}" alt="">`:esc(currentUser.slice(0,1).toUpperCase())}</span><span><b>${esc(s.displayName||currentUser)}</b><small>${levelInfo.name} · ${s.streak} day streak</small></span><span class="sidebar-user-more">···</span></button></div>
-    </aside>
     <section class="app-window">
     <header class="app-topbar">
       <div class="app-topbar-brand">
-        <div class="brand" style="cursor:pointer;" title="Your profile" onclick="openProfile('${jsStr(currentUser)}')">Chyve</div>
+        <button type="button" class="brand app-brand" aria-label="Chyve home" onclick="selectPrimaryTab('home')"><span class="app-brand-mark" aria-hidden="true">✳</span><span>chyve</span></button>
       </div>
       <div class="stat-pills">
         <div class="pill streak"><span class="streak-flame" style="--streak-color:${(COSMETICS.find(c=>c.id===s.equippedCosmetics.streak)||{}).color||'#F07832'}">${s.streak}</span><span>${s.streak===1?'day':'days'}</span></div>
@@ -2041,7 +2067,8 @@ function renderApp(){
     </header>
     <div class="app-main">
       <div class="view-enter${viewShouldAnimate?' anim':''}">
-      ${activeDishId && (appView==='path' || appView==='browse') ? renderDishFlow(s) : (
+      ${renderBrowseNavigation()}
+      ${activeDishId && (appView==='path' || appView==='browse' || appView==='schedule') ? renderDishFlow(s) : (
         appView==='home' ? renderHome(s) :
         appView==='browse' ? renderBrowse(s) :
         appView==='path' ? renderPath(s) :
@@ -2057,6 +2084,7 @@ function renderApp(){
       </div>
     </div>
     </section>
+    ${renderPrimaryNavigation()}
     ${renderRewardOverlay()}
     ${renderScheduleRecipeModal()}
     ${socialNotice ? `<div class="social-toast">${esc(socialNotice)}</div>` : ''}
@@ -2086,26 +2114,62 @@ function scheduleWeekStart(){
 }
 function localDateKey(date){return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;}
 function changeScheduleWeek(delta){scheduleWeekOffset+=delta;selectedScheduleDays.clear();render(false);}
-function openScheduledRecipe(id){const s=users[currentUser],dish=findDish(id);if(s&&dish&&!dishCompleted(s,dish.id)&&isDishPathLocked(s,dish)){switchAppView('path');showNotice('That recipe is planned. It will open as you progress along your path.');return;}switchAppView('path');openDish(id);}
-function refreshScheduleSelection(){document.querySelectorAll('.schedule-day').forEach(card=>card.classList.toggle('selected',selectedScheduleDays.has(card.dataset.date)));}
+function openScheduledRecipe(id){
+  const s=users[currentUser],dish=findDish(id);
+  if(!dish)return;
+  if(s&&!dish.community&&!dishCompleted(s,dish.id)&&isDishPathLocked(s,dish)){
+    switchAppView('path');showNotice('That recipe is planned. It will open as you progress along your path.');return;
+  }
+  openDish(id);
+}
+function refreshScheduleSelection(){document.querySelectorAll('.schedule-day').forEach(card=>{
+  const selected=selectedScheduleDays.has(card.dataset.date);
+  card.classList.toggle('selected',selected);
+  const button=card.querySelector('.schedule-select-day');
+  if(button){button.setAttribute('aria-pressed',String(selected));button.textContent=selected?'Selected ✓':'Select day';}
+});}
 function startScheduleDrag(event,index){
   if((event.button!==undefined&&event.button!==0)||event.target.closest('button,a,select,input'))return;
-  scheduleDragActive=true;scheduleDragStart=index;
-  const cards=[...document.querySelectorAll('.schedule-day')];selectedScheduleDays=new Set(cards[index]?[cards[index].dataset.date]:[]);refreshScheduleSelection();
+  scheduleDragActive=true;scheduleDragStart=index;scheduleDragMoved=false;
+  scheduleDragBase=new Set(selectedScheduleDays);
 }
 function extendScheduleDrag(index){
-  if(!scheduleDragActive)return;const cards=[...document.querySelectorAll('.schedule-day')];
+  if(!scheduleDragActive||index===scheduleDragStart)return;
+  scheduleDragMoved=true;
+  const cards=[...document.querySelectorAll('.schedule-day')];
   const lo=Math.min(scheduleDragStart,index),hi=Math.max(scheduleDragStart,index);
-  selectedScheduleDays=new Set(cards.slice(lo,hi+1).map(card=>card.dataset.date));refreshScheduleSelection();
+  selectedScheduleDays=new Set(scheduleDragBase);
+  const remove=scheduleDragBase.has(cards[scheduleDragStart]?.dataset.date);
+  cards.slice(lo,hi+1).forEach(card=>remove?selectedScheduleDays.delete(card.dataset.date):selectedScheduleDays.add(card.dataset.date));
+  refreshScheduleSelection();
 }
-function finishScheduleDrag(){if(!scheduleDragActive)return;scheduleDragActive=false;scheduleDragStart=-1;render(false);}
+function moveScheduleDrag(event){
+  if(!scheduleDragActive)return;
+  const card=document.elementFromPoint(event.clientX,event.clientY)?.closest('.schedule-day');
+  if(card)extendScheduleDrag([...document.querySelectorAll('.schedule-day')].indexOf(card));
+}
+function finishScheduleDrag(event){
+  if(!scheduleDragActive)return;
+  if(event?.type==='pointercancel'){
+    selectedScheduleDays=new Set(scheduleDragBase);
+    scheduleDragActive=false;scheduleDragStart=-1;scheduleDragBase=null;
+    refreshScheduleSelection();return;
+  } else if(!scheduleDragMoved){
+    const key=document.querySelectorAll('.schedule-day')[scheduleDragStart]?.dataset.date;
+    if(key){if(selectedScheduleDays.has(key))selectedScheduleDays.delete(key);else selectedScheduleDays.add(key);}
+  }
+  scheduleDragActive=false;scheduleDragStart=-1;scheduleDragBase=null;render(false);
+}
 function clearScheduleSelection(){selectedScheduleDays.clear();render(false);}
 function toggleScheduleDay(dateKey){if(selectedScheduleDays.has(dateKey))selectedScheduleDays.delete(dateKey);else selectedScheduleDays.add(dateKey);render(false);}
-function browseForSchedule(){scheduleBrowseMode=true;switchAppView('browse');}
+function browseForSchedule(){browseQuery='';scheduleBrowseMode=true;switchAppView('browse');}
 function leaveScheduleBrowse(){scheduleBrowseMode=false;switchAppView('schedule');}
 function openScheduleRecipePicker(id){
   schedulePickerRecipeId=String(id);schedulePickerDays=new Set(selectedScheduleDays);
-  if(!schedulePickerDays.size)schedulePickerDays.add(localDateKey(scheduleWeekStart()));render(false);
+  if(!schedulePickerDays.size){
+    const today=localDateKey(new Date());
+    schedulePickerDays.add(scheduleWeekOffset===0?today:localDateKey(scheduleWeekStart()));
+  }render(false);
 }
 function toggleSchedulePickerDay(dateKey){if(schedulePickerDays.has(dateKey))schedulePickerDays.delete(dateKey);else schedulePickerDays.add(dateKey);render(false);}
 function closeScheduleRecipePicker(){schedulePickerRecipeId=null;schedulePickerDays.clear();render(false);}
@@ -2118,7 +2182,12 @@ function saveScheduleRecipeSelection(){
   const dish=findDish(id);showNotice(`${dish?dish.name:'Recipe'} scheduled for ${count} day${count===1?'':'s'}.`);
 }
 function renderSchedule(s){
-  if(!scheduleDragListenerBound){window.addEventListener('pointerup',finishScheduleDrag);window.addEventListener('pointercancel',finishScheduleDrag);scheduleDragListenerBound=true;}
+  if(!scheduleDragListenerBound){
+    window.addEventListener('pointermove',moveScheduleDrag);
+    window.addEventListener('pointerup',finishScheduleDrag);
+    window.addEventListener('pointercancel',finishScheduleDrag);
+    scheduleDragListenerBound=true;
+  }
   ensureProgressState(s);
   const start=scheduleWeekStart();
   const days=Array.from({length:7},(_,i)=>{const date=new Date(start);date.setDate(start.getDate()+i);const key=localDateKey(date);return{date,key,recipe:findDish(s.mealSchedule[key])};});
@@ -2127,12 +2196,12 @@ function renderSchedule(s){
   const range=start.toLocaleDateString(undefined,{month:'short',day:'numeric'})+' – '+end.toLocaleDateString(undefined,{month:'short',day:'numeric'});
   const todayKey=localDateKey(new Date()),selectedCount=selectedScheduleDays.size;
   return `<div class="schedule-page">
-    <header class="schedule-heading"><div><span class="action-eyebrow">Weekly meal plan</span><h2>What’s cooking?</h2><p>Drag across days to plan several at once. Choose your recipe in Browse.</p></div><div class="schedule-progress"><b>${planned}/7</b><small>days planned</small></div></header>
+    <header class="schedule-heading"><div><span class="action-eyebrow">Weekly meal plan</span><h2>What’s cooking?</h2><p>Select days to plan your week, then choose a recipe in Browse.</p></div><div class="schedule-progress"><b>${planned}/7</b><small>days planned</small></div></header>
     <section class="schedule-calendar">
       <div class="schedule-calendar-head"><div><span class="schedule-kicker">YOUR WEEK</span><h3>${range}</h3></div><div class="schedule-week-controls"><button type="button" aria-label="Previous week" onclick="changeScheduleWeek(-1)">←</button><button type="button" onclick="scheduleWeekOffset=0;selectedScheduleDays.clear();render(false)" ${scheduleWeekOffset===0?'disabled':''}>This week</button><button type="button" aria-label="Next week" onclick="changeScheduleWeek(1)">→</button></div></div>
-      <div class="schedule-actions"><span>${selectedCount?`${selectedCount} day${selectedCount===1?'':'s'} selected`:'Select one day or drag across several'}</span><div>${selectedCount?'<button type="button" class="btn btn-ghost btn-small" onclick="clearScheduleSelection()">Clear</button>':''}<button type="button" class="btn btn-primary" onclick="browseForSchedule()">${selectedCount?'Choose a recipe for '+selectedCount+' days':'Browse recipes'} <span>↗</span></button></div></div>
-      <div class="schedule-grid">${days.map(({date,key,recipe},i)=>`<article class="schedule-day${key===todayKey?' today':''}${recipe?' has-recipe':''}${selectedScheduleDays.has(key)?' selected':''}" data-date="${key}" tabindex="0" aria-label="${date.toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric'})}${recipe?`, ${recipe.name}`:''}" onkeydown="if(event.target===this&&(event.key==='Enter'||event.key===' ')){event.preventDefault();toggleScheduleDay('${key}')}" onpointerdown="startScheduleDrag(event,${i})" onpointerenter="extendScheduleDrag(${i})"><div class="schedule-day-head"><span>${date.toLocaleDateString(undefined,{weekday:'short'}).toUpperCase()}</span><b>${date.getDate()}</b></div>${recipe?`<div class="schedule-recipe-photo">${recipe.photo?`<img src="${esc(safePhotoSrc(recipe.photo))}" alt="">`:`<span>${recipe.emoji||'🍽️'}</span>`}</div><div class="schedule-recipe-name">${esc(recipe.name)}</div><small class="schedule-recipe-meta">${esc(recipe.time||'')} · ${recipe.xp||0} XP</small><button type="button" class="schedule-open-recipe" onclick="event.stopPropagation();openScheduledRecipe('${jsStr(String(recipe.id))}')">View recipe <span>↗</span></button>`:`<div class="schedule-empty"><span>＋</span><small>Choose a dish</small></div><div class="schedule-day-empty-label">No recipe planned</div>`}</article>`).join('')}</div>
-    </section><p class="schedule-note">Plans are saved to your account. Drag over dates, then pick one recipe to fill them together.</p>
+      <div class="schedule-actions"><span>${selectedCount?`${selectedCount} day${selectedCount===1?'':'s'} selected`:'Tap days to select them, or drag across'}</span><div>${selectedCount?'<button type="button" class="btn btn-ghost btn-small" onclick="clearScheduleSelection()">Clear</button>':''}<button type="button" class="btn btn-primary" onclick="browseForSchedule()">${selectedCount?'Choose a recipe for '+selectedCount+' days':'Browse recipes'} <span>↗</span></button></div></div>
+      <div class="schedule-grid">${days.map(({date,key,recipe},i)=>`<article class="schedule-day${key===todayKey?' today':''}${recipe?' has-recipe':''}${selectedScheduleDays.has(key)?' selected':''}" data-date="${key}" role="group" aria-label="${date.toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric'})}${recipe?`, ${recipe.name}`:''}" onpointerdown="startScheduleDrag(event,${i})"><div class="schedule-day-head"><span>${date.toLocaleDateString(undefined,{weekday:'short'}).toUpperCase()}</span><b>${date.getDate()}</b></div>${recipe?`<div class="schedule-recipe-photo">${recipe.photo?`<img src="${esc(safePhotoSrc(recipe.photo))}" alt="">`:`<span>${recipe.emoji||'🍽️'}</span>`}</div><div class="schedule-recipe-name">${esc(recipe.name)}</div><small class="schedule-recipe-meta">${esc(recipe.time||'')} · ${recipe.xp||0} XP</small><button type="button" class="schedule-open-recipe" onclick="event.stopPropagation();openScheduledRecipe('${jsStr(String(recipe.id))}')">View recipe <span>↗</span></button>`:`<div class="schedule-empty"><span>＋</span><small>Choose a dish</small></div><div class="schedule-day-empty-label">No recipe planned</div>`}<button type="button" class="schedule-select-day" aria-pressed="${selectedScheduleDays.has(key)}" onclick="toggleScheduleDay('${key}')">${selectedScheduleDays.has(key)?'Selected ✓':'Select day'}</button></article>`).join('')}</div>
+    </section><p class="schedule-note">Plans are saved to your account. Select dates, then pick one recipe to fill them together.</p>
   </div>`;
 }
 function renderScheduleRecipeModal(){
@@ -2255,6 +2324,7 @@ function renderMasteryProgress(person){
  
 function switchAppView(v){
   if(v === 'admin' && !currentUserIsAdmin()) return;   // admin page is for admins only
+  if(v !== 'browse') scheduleBrowseMode = false;
   appView = v;
   avatarOpen = false;
   adminUserId = null;
@@ -2286,6 +2356,8 @@ function switchAppView(v){
   } else if(v === 'browse'){
     activeDishId = null;
     dishStage = 'overview';
+    loadApprovedRecipes();
+  } else if(v === 'schedule' && !communityDishes.length && !communityLoading){
     loadApprovedRecipes();
   } else if(v === 'upload'){
     activeDishId = null;
@@ -2381,8 +2453,7 @@ function openChallengesAfterCompletion(){
   dishStage = 'overview';
   lastCompletion = null;
   activeYieldAmount = null;
-  appView = 'challenges';
-  render();
+  switchAppView('challenges');
 }
  
 function renderDishFlow(s){
@@ -3091,8 +3162,8 @@ function renderLeaderboard(s){
   const header = pageCornerHead(
     lbMode==='weekly' ? 'This week on Chyve' : 'The Chyve board',
     lbMode==='weekly' ? 'Every cook in the database, ranked by XP earned this week. Tied scores shuffle each time you open the board.' : 'Every cook in the database, ranked by total XP. Tied scores shuffle each time you open the board.',
-    'Circles',
-    "switchAppView('groups')",
+    'Challenges',
+    "switchAppView('challenges')",
     `<div class="week-chip"><span class="pulse-dot"></span>${rows.length} cook${rows.length===1?'':'s'} · ${esc(weekResetLabel())}</div>`
   ) + `
     <div class="mode-toggle">
@@ -3100,11 +3171,12 @@ function renderLeaderboard(s){
       <button type="button" class="${lbMode==='weekly'?'active':''}" onclick="setLbMode('weekly')">This week</button>
     </div>
   `;
+  const circlesLink = `<div class="leaderboard-actions"><button type="button" class="btn btn-ghost" onclick="switchAppView('groups')">Your circles →</button></div>`;
   if(leaderboardLoading && leaderboardRows === null){
-    return header + `<div class="skel"></div><div class="skel"></div><div class="skel"></div>`;
+    return header + circlesLink + `<div class="skel"></div><div class="skel"></div><div class="skel"></div>`;
   }
   if(rows.length === 0){
-    return header + `<div class="empty-illus">No cooks on the board yet — finish a recipe to plant the first score.</div>`;
+    return header + circlesLink + `<div class="empty-illus">No cooks on the board yet — finish a recipe to plant the first score.</div>`;
   }
   const podium = top.length ? `
     <div class="podium">
@@ -3119,7 +3191,7 @@ function renderLeaderboard(s){
     </div>
   ` : '';
   const maxScore = Math.max(1, ...rows.map(r => r.score||0));
-  return header + podium + `
+  return header + circlesLink + podium + `
     <div class="leaderboard-list">
       ${rows.map((row, i) => {
         const rank = i+1;
@@ -3234,6 +3306,7 @@ function renderChallenges(s){
   const selectedRecipe = challengeOptions.find(o => String(o.id) === String(challengeRecipeChoice));
   return `
     <section class="challenge-page">
+      <button type="button" class="back-btn" onclick="switchAppView('leaderboard')">← Leaderboard</button>
       <div class="challenge-heading">
         <div><div class="eyebrow">This week · ${esc(weekId)}</div><h1>Weekly challenge</h1><p>Enter a dish you’ve shared on Chyve, then let the community vote on the photo.</p></div>
         <div class="challenge-countdown">${esc(weekResetLabel())}</div>
@@ -3321,6 +3394,13 @@ function renderBrowse(s){
       <input id="browse-search" type="search" placeholder="Search recipes, cooks, or ingredients" value="${esc(browseQuery)}" oninput="setBrowseQuery(this.value)" aria-label="Search recipes">
     </div>
   `;
+  if(scheduleBrowseMode){
+    const query=String(browseQuery||'').trim().toLowerCase();
+    const recipes=[...DISHES,...visibleCommunityDishes()].filter(d=>!query||[d.name,d.author,d.desc,d.ingredients].join(' ').toLowerCase().includes(query));
+    return head+search+(recipes.length?`<div class="browse-grid">${recipes.map(d=>dishNodeHTML(d,{
+      size:160,clickable:true,schedule:true,statusText:'Choose for schedule',statusClass:'ready'
+    })).join('')}</div>`:`<div class="empty-illus">No recipes match your search.</div>`);
+  }
   if(communityLoading && !communityDishes.length){
     return head + search + `<div class="skel"></div><div class="skel"></div>`;
   }
@@ -3350,11 +3430,11 @@ function loadApprovedRecipes(){
   waitRecipes().then(() => Promise.all([window.listApprovedRecipes(), refreshSocialIndex()])).then(([rows]) => {
     communityDishes = (rows || []).map(communityDishFromCloud);
     communityLoading = false;
-    if(appView === 'browse' || appView === 'home') render(false);
+    if(appView === 'browse' || appView === 'home' || appView === 'schedule') render(false);
   }).catch(() => {
     communityLoading = false;
     showNotice('Could not load community recipes.');
-    if(appView === 'browse' || appView === 'home') render(false);
+    if(appView === 'browse' || appView === 'home' || appView === 'schedule') render(false);
   });
 }
 async function takeDownRecipe(dishId){
@@ -4065,7 +4145,7 @@ function renderProfile(s){
       </div>
       ${renderMasteryProgress(person)}
     </div>
-    ${isSelf ? `<div class="profile-footer"><button type="button" class="btn btn-ghost btn-block" onclick="openFeedback()">Send feedback</button><button type="button" class="btn btn-ghost btn-block" onclick="logout()">Log out</button></div>` : ''}
+    ${isSelf ? `<div class="profile-footer">${currentUserIsAdmin() ? `<button type="button" class="btn btn-ghost btn-block" onclick="switchAppView('admin')">Admin tools</button>` : ''}<button type="button" class="btn btn-ghost btn-block" onclick="openFeedback()">Send feedback</button><button type="button" class="btn btn-ghost btn-block" onclick="logout()">Log out</button></div>` : ''}
   `;
 }
 /* ---------- Feedback ----------
@@ -4478,7 +4558,7 @@ async function adminUnban(uid){
   if(screen === 'app' && !currentUser) screen = 'login';
   render();
   if(screen === 'app'){
-    if(appView === 'browse' || appView === 'home') loadApprovedRecipes();
+    if(appView === 'browse' || appView === 'home' || appView === 'schedule') loadApprovedRecipes();
     else if(appView === 'challenges') loadChallengeData();
     else if(appView === 'leaderboard' || appView === 'groups') loadLeaderboard();
     else if(appView === 'profile' && viewingUser) openProfile(viewingUser);

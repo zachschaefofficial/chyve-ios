@@ -1,16 +1,9 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/12.2.1/firebase-app.js";
 import { getFirestore, doc, setDoc, getDoc, deleteDoc, collection, getDocs, query, where, increment, updateDoc, runTransaction, onSnapshot } from "https://www.gstatic.com/firebasejs/12.2.1/firebase-firestore.js";
 import { getAuth, createUserWithEmailAndPassword, sendSignInLinkToEmail, GoogleAuthProvider, signInWithPopup, signOut } from "https://www.gstatic.com/firebasejs/12.2.1/firebase-auth.js";
-import {
-  GoogleAuthProvider,
-  signInWithCredential
-} from 'firebase/auth';
-
-import {
-  FirebaseAuthentication
-} from '@capacitor-firebase/authentication';
 // TODO: Replace the following with your app's Firebase project configuration
 // See: https://support.google.com/firebase/answer/7015592
+import { FirebaseAuthentication } from 'https://esm.sh/@capacitor-firebase/authentication@8.6.0?bundle';
 const firebaseConfig = {
   apiKey: "AIzaSyBA3f2xD4Tw8IDGzUZVGJOLSIkXdGTTt1I",
   authDomain: "grapevine-457b0.firebaseapp.com",
@@ -620,21 +613,7 @@ async function SignInWithGoogleNative() {
   }
 }
 async function SignInWithGoogle(){
-  if (Capacitor.isNativePlatform()) {
-    return await signInWithGoogleNative();
-  }
-  try {
-    console.log('Starting Google sign-in popup...');
-    const result = await signInWithPopup(auth, provider);
-    const credential = GoogleAuthProvider.credentialFromResult(result);
-    const token = credential && credential.accessToken;
-    const user = result.user;
-    console.log('Google popup completed successfully.');
-    return { user, token, credential, result };
-  } catch (error) {
-    console.error('Error during sign-in:', error && error.message ? error.message : error);
-    throw error;
-  }
+  return SignInWithGoogleNative();
 }
 // Base URL of the Chyve backend (website/server). Override by setting
 const CHYVE_API_URL = "https://easyserver-tawny.vercel.app"

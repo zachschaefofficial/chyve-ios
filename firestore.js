@@ -3,6 +3,7 @@ import { getFirestore, doc, setDoc, getDoc, deleteDoc, collection, getDocs, quer
 import { getAuth, createUserWithEmailAndPassword, sendSignInLinkToEmail, GoogleAuthProvider, signInWithPopup, signOut } from "https://www.gstatic.com/firebasejs/12.2.1/firebase-auth.js";
 // TODO: Replace the following with your app's Firebase project configuration
 // See: https://support.google.com/firebase/answer/7015592
+import { FirebaseAuthentication } from 'https://esm.sh/@capacitor-firebase/authentication@8.6.0?bundle';
 const firebaseConfig = {
   apiKey: "AIzaSyBA3f2xD4Tw8IDGzUZVGJOLSIkXdGTTt1I",
   authDomain: "grapevine-457b0.firebaseapp.com",
@@ -572,19 +573,47 @@ async function sendVerificationEmail(email){
   const result = await apiSendLoginCode(cleanEmail);
   return { email: cleanEmail, token: result.token };
 }
-async function SignInWithGoogle(){
+async function SignInWithGoogleNative() {
   try {
-    console.log('Starting Google sign-in popup...');
-    const result = await signInWithPopup(auth, provider);
-    const credential = GoogleAuthProvider.credentialFromResult(result);
-    const token = credential && credential.accessToken;
+    console.log('Starting native Google sign-in...');
+
+    const nativeResult =
+      await FirebaseAuthentication.signInWithGoogle();
+
+    const idToken = nativeResult.credential?.idToken;
+    const accessToken = nativeResult.credential?.accessToken;
+
+    if (!idToken) {
+      throw new Error('Google did not return an ID token.');
+    }
+
+    // Convert Google's native credential into a Firebase credential.
+    const credential = GoogleAuthProvider.credential(
+      idToken,
+      accessToken
+    );
+
+    // Sign into the JavaScript Firebase Authentication instance.
+    const result = await signInWithCredential(auth, credential);
+
     const user = result.user;
-    console.log('Google popup completed successfully.');
+    const token = accessToken;
+
+    console.log('Native Google sign-in completed successfully.');
+
     return { user, token, credential, result };
+
   } catch (error) {
-    console.error('Error during sign-in:', error && error.message ? error.message : error);
+    console.error(
+      'Error during native sign-in:',
+      error?.message || error
+    );
+
     throw error;
   }
+}
+async function SignInWithGoogle(){
+  return SignInWithGoogleNative();
 }
 // Base URL of the Chyve backend (website/server). Override by setting
 const CHYVE_API_URL = "https://easyserver-tawny.vercel.app"
